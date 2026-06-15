@@ -1,0 +1,68 @@
+# AutoFix Agent — local stack.
+#
+# Before `docker compose up`, build the sandbox execution images once:
+#   make sandbox-images        (or: docker compose --profile images build)
+#
+# The api service mounts the host Docker socket so it can launch disposable
+# sandbox containers (Docker-out-of-Docker). It never runs untrusted repo code
+# itself. Provide an LLM key (e.g. GEMINI_API_KEY) in a root .env to enable real
+# fixes; without one the agent runs with the offline stub.
+
+services:
+  api:
+    build:
+      context: ./backend
+    image: autofix/api:latest
+    environment:
+      APP_ENV: ${APP_ENV:-local}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+      DATABASE_URL: sqlite+aiosqlite:////app/data/autofix.db
+      QUEUE_BACKEND: memory
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+      LLM_DEFAULT_PROVIDER: ${LLM_DEFAULT_PROVIDER:-gemini}
+      LLM_DEFAULT_MODEL: ${LLM_DEFAULT_MODEL:-gemini-2.0-flash}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      MAX_RETRIES: ${MAX_RETRIES:-5}
+      MAX_TOKENS_PER_JOB: ${MAX_TOKENS_PER_JOB:-200000}
+      MAX_USD_PER_JOB: ${MAX_USD_PER_JOB:-0.50}
+      SANDBOX_PYTHON_IMAGE: autofix/sandbox-python:latest
+      SANDBOX_NODE_IMAGE: autofix/sandbox-node:latest
+    ports:
+      - "8000:8000"
+    volumes:
+      - autofix-data:/app/data
+      # Docker-out-of-Docker: lets the API create sibling sandbox containers.
+      - /var/run/docker.sock:/var/run/docker.sock
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
+    image: autofix/frontend:latest
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+  # ---- build-only helpers for the disposable sandbox images ----
+  # Not started by `up`; build them with: docker compose --profile images build
+  sandbox-python:
+    profiles: ["images"]
+    image: autofix/sandbox-python:latest
+    build: ./sandbox-images/python
+    command: ["true"]
+
+  sandbox-node:
+    profiles: ["images"]
+    image: autofix/sandbox-node:latest
+    build: ./sandbox-images/node
+    command: ["true"]
+
+volumes:
+  autofix-data:
